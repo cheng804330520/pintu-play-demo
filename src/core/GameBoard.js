@@ -685,19 +685,23 @@
     var groupSet = this.dragGroupSet;
     var dx = this.curX - this.downX;
     var dy = this.curY - this.downY;
-    var target = wasDragging ? this._computeDropTarget() : null;
+    var target = null;
 
-    this.pointerDown = false;
-    this.dragging = false;
-    this.dragGroupCells = [];
-    this.dragGroupSet = {};
+    try {
+      target = wasDragging ? this._computeDropTarget() : null;
+    } finally {
+      this.pointerDown = false;
+      this.dragging = false;
+      this.dragGroupCells = [];
+      this.dragGroupSet = {};
+    }
 
     if (!wasDragging) {
       // 小于阈值视为点击，不触发交换（误触保护）
       return true;
     }
 
-    if (!target.valid || (target.dr === 0 && target.dc === 0)) {
+    if (!target || !target.valid || (target.dr === 0 && target.dc === 0)) {
       // 弹回原位动画（不扣步数）
       this._startBounceBack(groupCells, dx, dy);
       if (this.audio) this.audio.playBounce();

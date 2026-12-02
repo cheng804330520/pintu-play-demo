@@ -31,6 +31,8 @@
     return r;
   };
 
+  MergeSystem.prototype.find = MergeSystem.prototype._find;
+
   MergeSystem.prototype._union = function (a, b) {
     var ra = this._find(a);
     var rb = this._find(b);

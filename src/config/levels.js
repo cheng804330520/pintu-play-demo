@@ -313,12 +313,12 @@
   }
 
   function calcTimeSec(rows, cols, hard, id) {
-    // 前 10 关精准平衡留存与商业化：第1关90s零压教学，第2关68s巩固，第3-5关60/55/50s制造首个激励卡点，第6-10关5x4线性收紧
+    // 前 10 关精准平衡留存与商业化：第1关90s零压教学，第2关68s巩固，第3关首次4x4给72s平滑过渡，第4-5关60/54s收紧，第6-10关5x4线性爬坡
     if (id === 1) return 90;
     if (id === 2) return 68;
-    if (id === 3) return 60;
-    if (id === 4) return 55;
-    if (id === 5) return 50;
+    if (id === 3) return 72;
+    if (id === 4) return 60;
+    if (id === 5) return 54;
     if (id >= 6 && id <= 10) return Math.max(58, 68 - (id - 6) * 2);
 
     var tiles = rows * cols;

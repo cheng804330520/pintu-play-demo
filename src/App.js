@@ -552,7 +552,16 @@
     var lv = levelsMod.getLevelById(levelId);
     if (!lv) return;
 
-    var useSaved = !!(resumeRun && resumeRun.levelId === lv.id && Array.isArray(resumeRun.board) && resumeRun.board.length === lv.rows * lv.cols);
+    var useSaved = !!(
+      resumeRun &&
+      resumeRun.levelId === lv.id &&
+      Array.isArray(resumeRun.board) &&
+      resumeRun.board.length === lv.rows * lv.cols &&
+      (typeof resumeRun.remainingSec !== 'number' || resumeRun.remainingSec > 0)
+    );
+    if (resumeRun && resumeRun.levelId === lv.id && typeof resumeRun.remainingSec === 'number' && resumeRun.remainingSec <= 0) {
+      this.storage.clearCurrentRun();
+    }
 
     // 连胜免扣体力机制：正常进关/下一关只需当前有体力即可（通关不扣）；
     // 只有超时放弃重开或拼到一半主动重洗时（isRetryAfterFail = true）才扣除 1 点体力
@@ -626,7 +635,8 @@
         ? (Array.isArray(resumeRun.stampTiles) ? resumeRun.stampTiles : [])
         : self._rollStampTiles(lv);
 
-      var skipIntro = useSaved || lv.id === 1;
+      // 全关卡统一取消“我记住了”前置弹窗，进关直接见棋盘
+      var skipIntro = true;
       self._streakBonusAppliedThisRun = !!useSaved;
       self.board.setup(img, lv.rows, lv.cols, initBoard, skipIntro, initMoves, {
         levelId: lv.id,
@@ -1303,6 +1313,20 @@
           wxAdapter.saveImageToAlbum(this.galleryDetailLevel.img, this.galleryDetailLevel.name).then(function (res) {
             self.showToast(res.msg);
           });
+        }
+        break;
+      case 'gallery_share_detail':
+        if (this.galleryDetailLevel) {
+          var sLv = this.galleryDetailLevel;
+          if (wxAdapter.shareAppMessage) {
+            wxAdapter.shareAppMessage({
+              title: '我在《一眼回童年》典藏了《' + sLv.name + '》，还记得这个童年瞬间吗？',
+              imageUrl: sLv.img
+            });
+          }
+          if (!this.sysInfo.isWx) {
+            this.showToast('已准备好分享《' + sLv.name + '》，可在微信中直接转发给好友', 2.6);
+          }
         }
         break;
       case 'home_settings':

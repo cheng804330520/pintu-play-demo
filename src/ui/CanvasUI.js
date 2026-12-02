@@ -328,28 +328,6 @@
     ctx.beginPath();
     ctx.arc(w * 0.16, h * 0.66, w * 0.30, 0, Math.PI * 2);
     ctx.fill();
-
-    // 左上角复古红蓝木纹铅笔小装饰（原创手账元素）
-    ctx.globalAlpha = 0.85;
-    ctx.translate(w - 34, pageH - 42);
-    ctx.rotate(-0.62);
-    ctx.fillStyle = '#C94B38';
-    roundRect(ctx, -6, -34, 12, 52, 2);
-    ctx.fill();
-    ctx.fillStyle = '#F2D6A7';
-    ctx.beginPath();
-    ctx.moveTo(-6, -34);
-    ctx.lineTo(0, -48);
-    ctx.lineTo(6, -34);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#3B281A';
-    ctx.beginPath();
-    ctx.moveTo(-2, -43);
-    ctx.lineTo(0, -48);
-    ctx.lineTo(2, -43);
-    ctx.closePath();
-    ctx.fill();
     ctx.restore();
   };
 
@@ -3520,22 +3498,33 @@
       }
     }
 
-    var halfW = Math.floor((cardW - 12) / 2);
+    var backW = 84;
+    var gapBtn = 8;
+    var actionW = Math.floor((cardW - backW - gapBtn * 2) / 2);
     this.drawButton(ctx, {
       id: 'close_gallery_detail',
-      x: cardX, y: btnY, w: halfW, h: btnH,
+      x: cardX, y: btnY, w: backW, h: btnH,
       variant: 'secondary',
-      label: '‹ 返回图鉴',
-      fontSize: 14
+      label: '‹ 返回',
+      fontSize: 13.5
+    });
+
+    this.drawButton(ctx, {
+      id: 'gallery_share_detail',
+      data: { levelId: detailLevel.id },
+      x: cardX + backW + gapBtn, y: btnY, w: actionW, h: btnH,
+      variant: 'green',
+      label: '分享给好友',
+      fontSize: 13.5
     });
 
     this.drawButton(ctx, {
       id: 'save_wallpaper',
       data: { levelId: detailLevel.id },
-      x: cardX + halfW + 12, y: btnY, w: halfW, h: btnH,
+      x: cardX + backW + gapBtn * 2 + actionW, y: btnY, w: cardW - backW - gapBtn * 2 - actionW, h: btnH,
       variant: 'primary',
-      label: '保存到手机相册',
-      fontSize: 14
+      label: '保存壁纸',
+      fontSize: 13.5
     });
   };
 
