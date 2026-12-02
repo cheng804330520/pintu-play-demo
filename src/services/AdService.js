@@ -97,19 +97,24 @@
 
   /**
    * 过关插屏（仅在结算弹窗关闭后调用）：
-   * - 前 10 关绝不触发（D6）
-   * - 第 11 关起每完成 3 关最多 1 次
+   * - 第 1 关绝不触发（零压保留存）
+   * - 第 2 关通关后作为首次低频触达，此后每完成 3 关最多 1 次
    */
   AdService.prototype.tryShowInterstitial = function (levelId, storageService) {
-    if (levelId < 11) return false;
+    if (levelId < 2) return false;
     var save = storageService.getSave();
-    save.winCountSinceInterstitial = (save.winCountSinceInterstitial || 0) + 1;
-    if (save.winCountSinceInterstitial < 3) {
+    if (levelId === 2) {
+      save.winCountSinceInterstitial = 0;
       storageService.persist();
-      return false;
+    } else {
+      save.winCountSinceInterstitial = (save.winCountSinceInterstitial || 0) + 1;
+      if (save.winCountSinceInterstitial < 3) {
+        storageService.persist();
+        return false;
+      }
+      save.winCountSinceInterstitial = 0;
+      storageService.persist();
     }
-    save.winCountSinceInterstitial = 0;
-    storageService.persist();
 
     Analytics.track('ad_show', { placement: 'post_level_interstitial', type: 'interstitial', levelId: levelId });
     if (this._interstitialAd) {

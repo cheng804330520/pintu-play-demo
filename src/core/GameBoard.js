@@ -232,6 +232,7 @@
     }
     this.rows = rows;
     this.cols = cols;
+    this.levelId = (options && options.levelId) ? options.levelId : 0;
     this.board = initialBoard.slice();
     this.moves = initialMoves || 0;
     this.merge = new MergeSystem(rows, cols);
@@ -254,6 +255,9 @@
     if (skipIntro) {
       this.phase = 'playing';
       this.interactive = true;
+      if (this.levelId === 1 && this.moves < 2) {
+        this.triggerHint({ silent: true, duration: 14 });
+      }
     } else {
       this.phase = 'intro_preview';
       this.introTimer = 2.0;
@@ -588,18 +592,87 @@
 
     var dstCells = [];
     var valid = !outOfBoard;
+    var reason = outOfBoard ? 'out_of_bounds' : null;
     for (var i = 0; i < this.dragGroupCells.length; i++) {
       var p = this.dragGroupCells[i];
       var nr = Math.floor(p / this.cols) + dr;
       var nc = (p % this.cols) + dc;
       if (nr < 0 || nr >= this.rows || nc < 0 || nc >= this.cols) {
         valid = false;
+        reason = 'out_of_bounds';
         break;
       }
       dstCells.push(nr * this.cols + nc);
     }
 
-    return { dr: dr, dc: dc, valid: valid, dstCells: dstCells };
+    if (valid && (dr !== 0 || dc !== 0)) {
+      var strictCheck = this._validateStrictGroupSwap(this.dragGroupCells, this.dragGroupSet, dstCells, dr, dc);
+      if (!strictCheck.ok) {
+        valid = false;
+        reason = strictCheck.reason;
+      }
+    }
+
+    return { dr: dr, dc: dc, valid: valid, reason: reason, dstCells: dstCells };
+  };
+
+  /**
+   * P0 严格防拆块与整块交换不变量校验：
+   * 1. 目标区域内触碰到的任何已合并外部整块，必须 100% 被目标区域完全覆盖，否则拒绝（cannot_split_merged_group）；
+   * 2. 自身重叠平移时，被挤出的非重叠目标格中若含跨格外部整块，其反向平移 (-dr, -dc) 必须严格落入腾出格（overlap_shape_conflict）。
+   */
+  GameBoard.prototype._validateStrictGroupSwap = function (srcCells, srcSet, dstCells, dr, dc) {
+    if (!srcCells || !srcCells.length || !this.merge) return { ok: true };
+    var n = this.rows * this.cols;
+    var srcRoot = this.merge.find(srcCells[0]);
+
+    var groupSizes = {};
+    for (var p = 0; p < n; p++) {
+      var root = this.merge.find(p);
+      groupSizes[root] = (groupSizes[root] || 0) + 1;
+    }
+
+    var dstSet = {};
+    var touchedCount = {};
+    for (var i = 0; i < dstCells.length; i++) {
+      var dPos = dstCells[i];
+      dstSet[dPos] = true;
+      var targetRoot = this.merge.find(dPos);
+      if (targetRoot === srcRoot) continue;
+      touchedCount[targetRoot] = (touchedCount[targetRoot] || 0) + 1;
+    }
+
+    for (var gid in touchedCount) {
+      if (!touchedCount.hasOwnProperty(gid)) continue;
+      if (touchedCount[gid] < (groupSizes[gid] || 0)) {
+        return { ok: false, reason: 'cannot_split_merged_group' };
+      }
+    }
+
+    var onlySrcSet = {};
+    for (var s = 0; s < srcCells.length; s++) {
+      var sPos = srcCells[s];
+      if (!dstSet[sPos]) onlySrcSet[sPos] = true;
+    }
+
+    for (var j = 0; j < dstCells.length; j++) {
+      var dp = dstCells[j];
+      if (srcSet[dp]) continue;
+      var tRoot = this.merge.find(dp);
+      if ((groupSizes[tRoot] || 1) > 1) {
+        var backR = Math.floor(dp / this.cols) - dr;
+        var backC = (dp % this.cols) - dc;
+        if (backR < 0 || backR >= this.rows || backC < 0 || backC >= this.cols) {
+          return { ok: false, reason: 'overlap_shape_conflict' };
+        }
+        var backPos = backR * this.cols + backC;
+        if (!onlySrcSet[backPos]) {
+          return { ok: false, reason: 'overlap_shape_conflict' };
+        }
+      }
+    }
+
+    return { ok: true };
   };
 
   GameBoard.prototype.handlePointerUp = function (px, py) {
@@ -620,18 +693,24 @@
     this.dragGroupSet = {};
 
     if (!wasDragging) {
-      // 小于阈值视为点击，不触发交换（误触保护；夏雨洇湿保持模糊状态，必须靠轮廓拼合烘干）
+      // 小于阈值视为点击，不触发交换（误触保护）
       return true;
     }
 
     if (!target.valid || (target.dr === 0 && target.dc === 0)) {
-      // 弹回原位动画
+      // 弹回原位动画（不扣步数）
       this._startBounceBack(groupCells, dx, dy);
       if (this.audio) this.audio.playBounce();
+      if (target && target.reason && target.reason !== 'out_of_bounds' && typeof this.onSwapRejected === 'function') {
+        this.onSwapRejected(target.reason);
+      }
       return true;
     }
 
     this._commitGroupSwap(groupCells, groupSet, target.dstCells, dx, dy);
+    if (this.levelId === 1 && this.moves === 1 && this.phase === 'playing') {
+      this.triggerHint({ silent: true, duration: 14 });
+    }
     return true;
   };
 
@@ -797,11 +876,12 @@
    */
   GameBoard.prototype.triggerHint = function (forcedFromPos, forcedToPos) {
     if (this.phase !== 'playing') return false;
+    var opts = (forcedFromPos && typeof forcedFromPos === 'object') ? forcedFromPos : null;
     var n = this.board.length;
     var chosenFrom = -1;
     var chosenTo = -1;
 
-    if (typeof forcedFromPos === 'number' && typeof forcedToPos === 'number' &&
+    if (!opts && typeof forcedFromPos === 'number' && typeof forcedToPos === 'number' &&
         forcedFromPos >= 0 && forcedFromPos < n && forcedToPos >= 0 && forcedToPos < n &&
         forcedFromPos !== forcedToPos) {
       chosenFrom = forcedFromPos;
@@ -851,6 +931,7 @@
           if (this.merge.getGroupSize(fromPos) !== 1) continue;
 
           var targetGroupSize = this.merge.getGroupSize(targetPos);
+          if (targetGroupSize !== 1) continue; // 严格防拆块：不引导单块去压已合并整块
           var fr = Math.floor(fromPos / this.cols);
           var fc = fromPos % this.cols;
           var dist = Math.abs(fr - targetR) + Math.abs(fc - targetC);
@@ -888,10 +969,12 @@
       fromPos: chosenFrom,
       toPos: chosenTo,
       elapsed: 0,
-      duration: 3.8
+      duration: (opts && opts.duration) ? opts.duration : 3.8
     };
-    if (this.audio && this.audio.playHint) this.audio.playHint();
-    wxAdapter.vibrateShort('light');
+    if (!opts || !opts.silent) {
+      if (this.audio && this.audio.playHint) this.audio.playHint();
+      wxAdapter.vibrateShort('light');
+    }
     return true;
   };
 

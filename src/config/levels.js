@@ -46,16 +46,16 @@
   ];
 
   var RAW_LEVELS = [
-    // 第1卷《蝉鸣夏日》（1-10关：新手舒适区 4x3 -> 4x4，困难关 5x4）
+    // 第1卷《蝉鸣夏日》（前2关4x3保留存，第3-5关4x4首个卡点，第6-10关5x4线性爬坡）
     { id: 1, assetId: 1, chapterId: 'ch1', name: '村头大公鸡', rows: 4, cols: 3, hard: false, themeId: 'summer', ready: true, story: '端着半块窝窝头路过晒谷场，被村头护食的大红公鸡追得满院子哭喊。' },
     { id: 2, assetId: 3, chapterId: 'ch1', name: '泥塘捉泥鳅', rows: 4, cols: 3, hard: false, themeId: 'summer', ready: true, story: '裤腿卷到大腿根，满脸泥巴抓起滑溜溜的泥鳅，铁皮桶里装着一整个夏天。' },
-    { id: 3, assetId: 5, chapterId: 'ch1', name: '三分钱冰棍', rows: 4, cols: 3, hard: false, themeId: 'summer', ready: true, story: '二八大杠后座的木箱掀开白棉被，冒出的丝丝冷气比神仙洞府还让人眼馋。' },
+    { id: 3, assetId: 5, chapterId: 'ch1', name: '三分钱冰棍', rows: 4, cols: 4, hard: false, themeId: 'summer', ready: true, story: '二八大杠后座的木箱掀开白棉被，冒出的丝丝冷气比神仙洞府还让人眼馋。' },
     { id: 4, assetId: 9, chapterId: 'ch1', name: '井水冰西瓜', rows: 4, cols: 4, hard: false, themeId: 'summer', ready: true, story: '老井木桶刚提上来的大西瓜咔嚓切开，埋头啃得满脸西瓜汁和黑瓜子。' },
     { id: 5, assetId: 15, chapterId: 'ch1', name: '压水井冲凉', rows: 4, cols: 4, hard: false, themeId: 'summer', ready: true, story: '盛夏午后按动铁铸压水井，清冽的井水哗啦冲在脑门上，从头凉快到脚底板。' },
-    { id: 6, assetId: 18, chapterId: 'ch1', name: '树杈弹弓王', rows: 4, cols: 4, hard: false, themeId: 'summer', ready: true, story: '眯着一只眼拉满皮筋弹弓瞄准树上的知了，丝毫没察觉爷爷拎着小竹条已经站在身后。' },
-    { id: 7, assetId: 22, chapterId: 'ch1', name: '竹竿粘知了', rows: 4, cols: 4, hard: false, themeId: 'summer', ready: true, story: '竹竿尖裹一团揉好的面筋，屏住呼吸踮起脚尖，轻轻往老榆树干上的大黑蝉翅膀上一粘。' },
+    { id: 6, assetId: 18, chapterId: 'ch1', name: '树杈弹弓王', rows: 5, cols: 4, hard: false, themeId: 'summer', ready: true, story: '眯着一只眼拉满皮筋弹弓瞄准树上的知了，丝毫没察觉爷爷拎着小竹条已经站在身后。' },
+    { id: 7, assetId: 22, chapterId: 'ch1', name: '竹竿粘知了', rows: 5, cols: 4, hard: false, themeId: 'summer', ready: true, story: '竹竿尖裹一团揉好的面筋，屏住呼吸踮起脚尖，轻轻往老榆树干上的大黑蝉翅膀上一粘。' },
     { id: 8, assetId: 20, chapterId: 'ch1', name: '河湾打水漂', rows: 5, cols: 4, hard: true, themeId: 'summer', ready: true, story: '挑一片最薄的青瓦片贴着水面甩出去，一二三四五六个水圈，大黄狗在岸边跟着欢叫。' },
-    { id: 9, assetId: 8, chapterId: 'ch1', name: '捅了马蜂窝', rows: 4, cols: 4, hard: false, themeId: 'summer', ready: true, story: '一根竹竿捅下去，顶着破草帽抱头鼠窜，额头上的大包要肿好几天。' },
+    { id: 9, assetId: 8, chapterId: 'ch1', name: '捅了马蜂窝', rows: 5, cols: 4, hard: false, themeId: 'summer', ready: true, story: '一根竹竿捅下去，顶着破草帽抱头鼠窜，额头上的大包要肿好几天。' },
     { id: 10, assetId: 13, chapterId: 'ch1', name: '露天看电影', rows: 5, cols: 4, hard: true, themeId: 'summer', ready: true, story: '搬着小板凳挤在放映机光束下，趁电影还没开场伸手在白幕布上比划手影小狗。' },
     // 第2卷《大院顽童》（11-20关：温和进阶 5x4，困难关 5x5）
     { id: 11, assetId: 4, chapterId: 'ch2', name: '偷吃麦乳精', rows: 5, cols: 4, hard: false, themeId: 'courtyard', ready: true, story: '踩着小板凳偷挖一勺麦乳精干吃，还没咽下去就被推门进屋的妈妈抓了个正着。' },
@@ -313,16 +313,24 @@
   }
 
   function calcTimeSec(rows, cols, hard, id) {
+    // 前 10 关精准平衡留存与商业化：第1关90s零压教学，第2关68s巩固，第3-5关60/55/50s制造首个激励卡点，第6-10关5x4线性收紧
+    if (id === 1) return 90;
+    if (id === 2) return 68;
+    if (id === 3) return 60;
+    if (id === 4) return 55;
+    if (id === 5) return 50;
+    if (id >= 6 && id <= 10) return Math.max(58, 68 - (id - 6) * 2);
+
     var tiles = rows * cols;
     if (tiles <= 12) return 55;
-    if (tiles <= 16) return 65;
-    if (tiles <= 20) return 75;
-    if (tiles <= 25) return 90;
-    if (tiles <= 30) return 105;
-    if (tiles <= 36) return 125;
-    if (tiles <= 42) return 145;
-    if (tiles <= 49) return 165;
-    return 185;
+    if (tiles <= 16) return 55;
+    if (tiles <= 20) return 68;
+    if (tiles <= 25) return 85;
+    if (tiles <= 30) return 100;
+    if (tiles <= 36) return 120;
+    if (tiles <= 42) return 140;
+    if (tiles <= 49) return 160;
+    return 180;
   }
 
   // 31~200 关平滑波浪难度曲线：全游封顶 7×7（49 块），保证手机竖屏单块清晰、不误触，每卷自带轻松喘息关

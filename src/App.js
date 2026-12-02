@@ -121,6 +121,11 @@
     this.board.onWin = function () {
       self._handleWin();
     };
+    this.board.onSwapRejected = function (reason) {
+      if (reason === 'cannot_split_merged_group' || reason === 'overlap_shape_conflict') {
+        self.showToast('已拼好的部分不可拆分', 2.0);
+      }
+    };
 
     // 页面与局内状态
     this.screen = 'home'; // 'home' | 'game'
@@ -152,6 +157,14 @@
     this.chaptersPage = 0;         // 0: 第 1~10 卷 | 1: 第 11~20 卷
     this.galleryThemeId = levelsMod.THEMES[0].id;
     this.galleryPage = 0;
+    this.galleryMode = 'chapter';  // 'chapter' | 'collected'
+    this.galleryChapterIndex = 0;
+    this.galleryPickerOpen = false;
+    this.galleryScrollY = 0;
+    this.galleryScrollVel = 0;
+    this._galleryDrag = null;
+    this._returnToGalleryAfterUnlock = false;
+    this._adModalOpenedAt = 0;
     this.galleryDetailLevel = null;
     // 开屏复古水彩加载页（实时预览玩家当前所在关卡画作 + 展示游戏特色与健康游戏忠告）
     var initSave = this.storage.getSave();
@@ -260,6 +273,32 @@
     }
   };
 
+  App.prototype._preloadGalleryChapterThumbs = function (chIndex) {
+    var ch = levelsMod.CHAPTERS[chIndex || 0];
+    if (!ch) return;
+    var levels = levelsMod.LEVELS;
+    for (var i = 0; i < levels.length; i++) {
+      var lv = levels[i];
+      if (lv.chapterId === ch.id || (lv.id >= ch.startLevel && lv.id <= ch.endLevel)) {
+        LevelLoader.loadThumb(lv);
+      }
+    }
+  };
+
+  App.prototype._getCollectedLevelIds = function () {
+    var save = this.storage.getSave();
+    var starsMap = (save && save.stars) || {};
+    var unlockAll = !!(save && save.settings && save.settings.unlockAllPrototype);
+    var ids = [];
+    for (var i = 0; i < levelsMod.LEVELS.length; i++) {
+      var lv = levelsMod.LEVELS[i];
+      if ((starsMap[lv.id] || 0) > 0 || unlockAll) {
+        ids.push(lv.id);
+      }
+    }
+    return ids;
+  };
+
   App.prototype.showToast = function (text, duration) {
     this.toast = { text: text, timer: duration || 2.3 };
   };
@@ -321,6 +360,23 @@
           }
         }
 
+        // 2.5 图鉴画册纵向滚动支持
+        if (self.subModal === 'gallery' && !self.galleryDetailLevel && !self.loadingInfo && !self.mockAd && !self.showSettings) {
+          var gv = self.ui.galleryViewport;
+          if (gv && py >= gv.top && py <= gv.bottom && px >= gv.x && px <= gv.x + gv.w) {
+            self._galleryDrag = {
+              startX: px,
+              startY: py,
+              lastY: py,
+              moved: false,
+              lastTs: Date.now()
+            };
+            self.galleryScrollVel = 0;
+            activeOnBoard = false;
+            return;
+          }
+        }
+
         if (self._hasModalOpen() || self.screen !== 'game') {
           activeOnBoard = false;
           var hit = self.ui.hitTest(px, py);
@@ -360,6 +416,23 @@
           self._homeDrag.lastY = py;
           return;
         }
+        if (self._galleryDrag) {
+          var gdy = py - self._galleryDrag.lastY;
+          if (!self._galleryDrag.moved && Math.abs(py - self._galleryDrag.startY) >= 8) {
+            self._galleryDrag.moved = true;
+          }
+          if (self._galleryDrag.moved) {
+            var gv = self.ui.galleryViewport;
+            var gMaxY = gv ? gv.maxScrollY : 0;
+            self.galleryScrollY = Math.max(0, Math.min(gMaxY, self.galleryScrollY - gdy));
+            var gNow = Date.now();
+            var gDt = Math.max(8, gNow - self._galleryDrag.lastTs);
+            self.galleryScrollVel = (-gdy / gDt) * 1000;
+            self._galleryDrag.lastTs = gNow;
+          }
+          self._galleryDrag.lastY = py;
+          return;
+        }
         if (activeOnBoard) {
           self.board.handlePointerMove(px, py);
         }
@@ -378,6 +451,15 @@
           }
           return;
         }
+        if (self._galleryDrag) {
+          var gMoved = self._galleryDrag.moved;
+          self._galleryDrag = null;
+          if (!gMoved) {
+            var gHit = self.ui.hitTest(px, py);
+            if (gHit) self._handleUIAction(gHit);
+          }
+          return;
+        }
         if (activeOnBoard) {
           self.board.handlePointerUp(px, py);
           activeOnBoard = false;
@@ -386,12 +468,30 @@
       onCancel: function () {
         self._draggingOriginSlider = false;
         self._homeDrag = null;
+        self._galleryDrag = null;
         if (activeOnBoard) {
           self.board.cancelDrag();
           activeOnBoard = false;
         }
       }
     });
+
+    // 桌面浏览器滚轮支持（主页路线图 & 图鉴画册）
+    if (this.canvas && typeof this.canvas.addEventListener === 'function') {
+      this.canvas.addEventListener('wheel', function (evt) {
+        if (self.subModal === 'gallery' && !self.galleryDetailLevel && self.ui.galleryViewport) {
+          evt.preventDefault();
+          var gMax = self.ui.galleryViewport.maxScrollY || 0;
+          self.galleryScrollY = Math.max(0, Math.min(gMax, self.galleryScrollY + (evt.deltaY || 0) * 0.8));
+          self.galleryScrollVel = 0;
+        } else if (self.screen === 'home' && !self._hasModalOpen() && self.ui.feedViewport) {
+          evt.preventDefault();
+          var fMax = self.ui.feedViewport.maxScrollY || 0;
+          self.homeScrollY = Math.max(0, Math.min(fMax, self.homeScrollY + (evt.deltaY || 0) * 0.8));
+          self.homeScrollVel = 0;
+        }
+      }, { passive: false });
+    }
   };
 
   App.prototype._hasModalOpen = function () {
@@ -526,17 +626,19 @@
         ? (Array.isArray(resumeRun.stampTiles) ? resumeRun.stampTiles : [])
         : self._rollStampTiles(lv);
 
+      var skipIntro = useSaved || lv.id === 1;
       self._streakBonusAppliedThisRun = !!useSaved;
-      self.board.setup(img, lv.rows, lv.cols, initBoard, useSaved, initMoves, {
+      self.board.setup(img, lv.rows, lv.cols, initBoard, skipIntro, initMoves, {
+        levelId: lv.id,
         specialMode: lv.specialMode,
         stampTiles: stampTiles
       });
       if (!useSaved && self.audio && self.audio.playChapterAmbience) {
         self.audio.playChapterAmbience(lv.chapterIndex);
       }
-      if (!useSaved) {
+      if (!skipIntro) {
         self.timer.pause('intro');
-      } else {
+      } else if (useSaved) {
         self.showToast('已恢复上次拼图进度');
       }
 
@@ -546,7 +648,7 @@
         self._saveRunSnapshot(self.board.board, self.board.moves);
       }
 
-      Analytics.track('level_start', { levelId: lv.id, resumed: useSaved, rows: lv.rows, cols: lv.cols });
+      Analytics.track('level_enter', { level_id: lv.id, levelId: lv.id, resumed: useSaved, rows: lv.rows, cols: lv.cols });
     }).catch(function () {
       self.loadingLevel = false;
       self.loadingInfo = null;
@@ -583,15 +685,13 @@
   };
 
   App.prototype._isHintUnlocked = function () {
-    if (!this.currentLevel) return false;
-    var save = this.storage.getSave();
-    return this.currentLevel.id >= 3 || save.unlockedLevel >= 3 || (save.settings && save.settings.unlockAllPrototype);
+    // 提前至第 1 关解锁，但首次注册仅送 1 次免费体验
+    return !!this.currentLevel;
   };
 
   App.prototype._isMagnetUnlocked = function () {
-    if (!this.currentLevel) return false;
-    var save = this.storage.getSave();
-    return this.currentLevel.id >= 6 || save.unlockedLevel >= 6 || (save.settings && save.settings.unlockAllPrototype);
+    // 提前至第 1 关解锁，但首次注册仅送 1 次免费体验
+    return !!this.currentLevel;
   };
 
   App.prototype._handlePropHint = function () {
@@ -655,7 +755,8 @@
     if (this.board.phase !== 'playing') return;
     var self = this;
 
-    if (!this.runProps.freeOriginUsed) {
+    // 仅第 1 关赠送 1 次免费原图对比，第 2 关起直接走激励视频
+    if (this.currentLevel && this.currentLevel.id === 1 && !this.runProps.freeOriginUsed) {
       this.runProps.freeOriginUsed = true;
       this.board.cancelDrag();
       this.originAlpha = 1.0;
@@ -740,10 +841,14 @@
     this.board.cancelDrag();
     this.board.interactive = false;
     this.showTimeout = true;
+    this._adModalOpenedAt = Date.now();
     this.audio.playTimeout();
     this._saveRunSnapshot(this.board.board, this.board.moves);
+    var timeoutPct = (this.board && this.board.merge) ? Math.round(this.board.merge.getCompletionRatio() * 100) : 0;
     Analytics.track('level_timeout', {
+      level_id: this.currentLevel.id,
       levelId: this.currentLevel.id,
+      progress_pct: timeoutPct,
       moves: this.board.moves,
       usedAddTime: this.timer.usedAddTime
     });
@@ -776,9 +881,14 @@
       finishedAt: Date.now()
     });
 
-    Analytics.track('level_win', {
+    Analytics.track('level_pass', {
+      level_id: lv.id,
       levelId: lv.id,
+      time_sec: timeUsedSec,
       timeUsedSec: timeUsedSec,
+      moves: this.board.moves,
+      used_props: this.runProps.usedPropsList.join(','),
+      used_any_prop: this.runProps.usedPropsList.length > 0,
       remainingSec: remainingSec,
       moves: this.board.moves,
       stars: stars
@@ -856,6 +966,19 @@
   App.prototype._handleUIAction = function (hit) {
     var id = hit.id;
     if (id === 'modal_backdrop') return;
+
+    // 激励视频弹窗弹出后前 0.8 秒内屏蔽广告按钮点击，防止拖拽松手惯性误触
+    var adProtectedActions = {
+      timeout_add_time: true,
+      timeout_add_time_2x: true,
+      victory_bonus_props: true,
+      confirm_unlock_level: true,
+      stamina_by_ad: true,
+      claim_signin_double: true
+    };
+    if (adProtectedActions[id] && this._adModalOpenedAt && (Date.now() - this._adModalOpenedAt) < 800) {
+      return;
+    }
 
     this.audio.playClick();
     var self = this;
@@ -984,8 +1107,25 @@
         });
         break;
       }
-      case 'open_gallery':
+      case 'open_gallery': {
+        if (this.subModal !== 'gallery') {
+          var gSave = this.storage.getSave();
+          var gFocusId = (gSave.currentRun && gSave.currentRun.levelId) ? gSave.currentRun.levelId : (gSave.unlockedLevel || 1);
+          var gCh = levelsMod.getChapterForLevel(gFocusId);
+          this.galleryChapterIndex = gCh ? Math.max(0, gCh.index - 1) : 0;
+          this.galleryScrollY = 0;
+          this.galleryScrollVel = 0;
+          this.galleryPickerOpen = false;
+        }
+        this._returnToGalleryAfterUnlock = false;
         this.subModal = 'gallery';
+        this._preloadGalleryChapterThumbs(this.galleryChapterIndex);
+        break;
+      }
+      case 'switch_home_tab':
+        this.subModal = null;
+        this.galleryPickerOpen = false;
+        this._returnToGalleryAfterUnlock = false;
         break;
       case 'open_compliance':
         this.subModal = 'compliance';
@@ -994,7 +1134,15 @@
         this._openGameRecommend();
         break;
       case 'close_submodal':
-        this.subModal = null;
+        if (this.subModal === 'unlock_level' && this._returnToGalleryAfterUnlock) {
+          this._returnToGalleryAfterUnlock = false;
+          this.unlockLevelTarget = null;
+          this.subModal = 'gallery';
+        } else {
+          this.subModal = null;
+          this.galleryPickerOpen = false;
+          this._returnToGalleryAfterUnlock = false;
+        }
         break;
       case 'stamina_by_ad':
         if (!this.economy.canRefillStaminaByAd()) {
@@ -1049,6 +1197,64 @@
         this.galleryThemeId = hit.data.themeId;
         this.galleryPage = 0;
         break;
+      case 'gallery_set_mode':
+        this.galleryMode = (hit.data && hit.data.mode === 'collected') ? 'collected' : 'chapter';
+        this.galleryPickerOpen = false;
+        this.galleryScrollY = 0;
+        this.galleryScrollVel = 0;
+        if (this.galleryMode === 'chapter') {
+          this._preloadGalleryChapterThumbs(this.galleryChapterIndex);
+        }
+        break;
+      case 'gallery_prev_chapter':
+        this.galleryChapterIndex = Math.max(0, (this.galleryChapterIndex || 0) - 1);
+        this.galleryPickerOpen = false;
+        this.galleryScrollY = 0;
+        this.galleryScrollVel = 0;
+        this._preloadGalleryChapterThumbs(this.galleryChapterIndex);
+        break;
+      case 'gallery_next_chapter':
+        this.galleryChapterIndex = Math.min(Math.max(0, levelsMod.CHAPTERS.length - 1), (this.galleryChapterIndex || 0) + 1);
+        this.galleryPickerOpen = false;
+        this.galleryScrollY = 0;
+        this.galleryScrollVel = 0;
+        this._preloadGalleryChapterThumbs(this.galleryChapterIndex);
+        break;
+      case 'gallery_toggle_picker':
+        this.galleryPickerOpen = !this.galleryPickerOpen;
+        this.galleryScrollY = 0;
+        this.galleryScrollVel = 0;
+        break;
+      case 'gallery_select_chapter':
+        this.galleryChapterIndex = Math.max(0, Math.min(levelsMod.CHAPTERS.length - 1, (hit.data && hit.data.chapterIndex) || 0));
+        this.galleryPickerOpen = false;
+        this.galleryScrollY = 0;
+        this.galleryScrollVel = 0;
+        this._preloadGalleryChapterThumbs(this.galleryChapterIndex);
+        break;
+      case 'gallery_start_first':
+        this.subModal = null;
+        this.startLevel(1, null, false);
+        break;
+      case 'gallery_goto_level': {
+        var glvId = hit.data && hit.data.levelId;
+        var glv = glvId ? levelsMod.getLevelById(glvId) : null;
+        if (glv) {
+          if (this.economy.isLevelUnlocked(glv.id)) {
+            this.subModal = null;
+            var gCurRun = this.storage.getSave().currentRun;
+            var gCanResume = gCurRun && gCurRun.levelId === glv.id;
+            this.startLevel(glv.id, gCanResume ? gCurRun : null, false);
+          } else {
+            LevelLoader.loadThumb(glv);
+            this.unlockLevelTarget = glv;
+            this._returnToGalleryAfterUnlock = true;
+            this._adModalOpenedAt = Date.now();
+            this.subModal = 'unlock_level';
+          }
+        }
+        break;
+      }
       case 'gallery_prev_page':
         this.galleryPage = Math.max(0, (this.galleryPage || 0) - 1);
         break;
@@ -1056,6 +1262,21 @@
         var curThemeLevels = levelsMod.getLevelsByTheme(this.galleryThemeId || levelsMod.THEMES[0].id);
         var maxGalPage = Math.max(0, Math.ceil(curThemeLevels.length / 2) - 1);
         this.galleryPage = Math.min(maxGalPage, (this.galleryPage || 0) + 1);
+        break;
+      }
+      case 'gallery_detail_prev':
+      case 'gallery_detail_next': {
+        var colIds = this._getCollectedLevelIds();
+        if (this.galleryDetailLevel && colIds.length > 1) {
+          var idxNow = colIds.indexOf(this.galleryDetailLevel.id);
+          var stepDir = (id === 'gallery_detail_next') ? 1 : -1;
+          var nextIdx = (idxNow + stepDir + colIds.length) % colIds.length;
+          var nextDlv = levelsMod.getLevelById(colIds[nextIdx]);
+          if (nextDlv) {
+            this.galleryDetailLevel = nextDlv;
+            LevelLoader.loadLevelImage(nextDlv).catch(function () {});
+          }
+        }
         break;
       }
       case 'gallery_view_detail': {
@@ -1378,6 +1599,15 @@
       if (this.homeScrollY <= 0 || this.homeScrollY >= maxY) this.homeScrollVel = 0;
     }
 
+    // 图鉴画册惯性滑行物理更新
+    if (this.subModal === 'gallery' && !this._galleryDrag && Math.abs(this.galleryScrollVel) > 6) {
+      var gv = this.ui.galleryViewport;
+      var gMaxY = gv ? gv.maxScrollY : 0;
+      this.galleryScrollY = Math.max(0, Math.min(gMaxY, this.galleryScrollY + this.galleryScrollVel * dt));
+      this.galleryScrollVel *= Math.pow(0.04, dt);
+      if (this.galleryScrollY <= 0 || this.galleryScrollY >= gMaxY) this.galleryScrollVel = 0;
+    }
+
     if (this.screen === 'game') {
       if (this.timer) {
         this.timer.update(dt);
@@ -1413,6 +1643,7 @@
         levels: levelsMod.LEVELS,
         homePage: this.homePage,
         homeScrollY: this.homeScrollY,
+        activeBottomTab: (this.subModal === 'gallery' || this.subModal === 'chapters') ? this.subModal : 'home',
         getChapterForLevel: levelsMod.getChapterForLevel,
         nextRecoverSec: this.economy.getNextRecoverSec(),
         signInState: this.economy.getSignInState(),
@@ -1508,23 +1739,37 @@
         save: save,
         economy: this.economy,
         themes: levelsMod.THEMES,
+        chapters: levelsMod.CHAPTERS,
         levels: levelsMod.LEVELS,
+        galleryMode: this.galleryMode,
+        galleryChapterIndex: this.galleryChapterIndex,
+        galleryPickerOpen: this.galleryPickerOpen,
+        galleryScrollY: this.galleryScrollY,
         galleryThemeId: this.galleryThemeId,
         galleryPage: this.galleryPage,
         getCachedImage: LevelLoader.getCachedImage,
-        getThumb: LevelLoader.getThumb
+        getThumb: LevelLoader.getThumb,
+        ensureThumb: function (lv) { LevelLoader.loadThumb(lv); }
       });
     } else if (this.subModal === 'compliance') {
       this.ui.renderComplianceModal(ctx, this.sysInfo);
     }
 
+    // 在图鉴馆与时光选卷打开时，保持底部三栏导航清晰可见并同步高亮状态
+    if (this.screen === 'home' && !this.galleryDetailLevel && (this.subModal === 'gallery' || this.subModal === 'chapters')) {
+      this.ui.renderBottomNav(ctx, this.sysInfo, this.subModal);
+    }
+
     if (this.galleryDetailLevel) {
-      this.ui.renderGalleryDetailOverlay(
-        ctx,
-        this.sysInfo,
-        this.galleryDetailLevel,
-        LevelLoader.getCachedImage(this.galleryDetailLevel.img)
-      );
+      var colIdsNow = this._getCollectedLevelIds();
+      this.ui.renderGalleryDetailOverlay(ctx, this.sysInfo, {
+        level: this.galleryDetailLevel,
+        img: LevelLoader.getCachedImage(this.galleryDetailLevel.img) || LevelLoader.getThumb(this.galleryDetailLevel.thumb),
+        stars: (save.stars && save.stars[this.galleryDetailLevel.id]) || 0,
+        bestRecord: (save.bestRecords && save.bestRecords[this.galleryDetailLevel.id]) || null,
+        collectedIds: colIdsNow,
+        curCollectedIndex: colIdsNow.indexOf(this.galleryDetailLevel.id)
+      });
     }
     if (this.showSettings) {
       this.ui.renderSettingsModal(ctx, this.sysInfo, {

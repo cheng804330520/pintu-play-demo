@@ -76,22 +76,52 @@
     ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
   }
 
-  function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+  var NO_LINE_START_RE = /^[，。、！？；：）》」』】%…·]/;
+
+  function fitSingleLine(ctx, text, maxWidth) {
+    var s = String(text || '');
+    if (!maxWidth || ctx.measureText(s).width <= maxWidth) return s;
+    while (s.length > 1 && ctx.measureText(s + '…').width > maxWidth) {
+      s = s.slice(0, -1);
+    }
+    return s + '…';
+  }
+
+  function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
     var chars = String(text || '').split('');
+    var lines = [];
     var line = '';
-    var curY = y;
     for (var i = 0; i < chars.length; i++) {
-      var testLine = line + chars[i];
+      var ch = chars[i];
+      var testLine = line + ch;
       if (ctx.measureText(testLine).width > maxWidth && line.length > 0) {
-        ctx.fillText(line, x, curY);
-        line = chars[i];
-        curY += lineHeight;
+        if (NO_LINE_START_RE.test(ch) && line.length > 1) {
+          var carry = line.slice(-1);
+          lines.push(line.slice(0, -1));
+          line = carry + ch;
+        } else {
+          lines.push(line);
+          line = ch;
+        }
       } else {
         line = testLine;
       }
     }
-    if (line) {
-      ctx.fillText(line, x, curY);
+    if (line) lines.push(line);
+
+    if (maxLines && maxLines > 0 && lines.length > maxLines) {
+      var kept = lines.slice(0, maxLines);
+      var last = kept[maxLines - 1];
+      while (last.length > 1 && ctx.measureText(last + '…').width > maxWidth) {
+        last = last.slice(0, -1);
+      }
+      kept[maxLines - 1] = last + '…';
+      lines = kept;
+    }
+
+    var curY = y;
+    for (var k = 0; k < lines.length; k++) {
+      ctx.fillText(lines[k], x, curY);
       curY += lineHeight;
     }
     return curY;
@@ -954,35 +984,36 @@
     var sideX = 28;
     var sideStartY = routeBottom - 186;
 
-    // 微信原生 GameClubButton 精准对齐在「每日任务」正上方（零重叠，与左侧浮标排成一列）
+    // 微信原生 GameClubButton 仅在微信环境绘制底框与标签，非微信环境隐藏避免出现无法点击的空圆
     var clubTop = Math.max(routeTop + 8, sideStartY - 86);
     var clubSize = 38;
     var clubLeft = sideX - clubSize / 2;
-    this.gameClubRect = {
+    this.gameClubRect = sysInfo.isWx ? {
       left: clubLeft,
       top: clubTop,
       width: clubSize,
       height: clubSize
-    };
-    // 在原生游戏圈按钮底框下方绘上同款圆润标签「游戏圈」（底部衬暖白圆底，视觉与侧边三图标浑然一体）
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(sideX, clubTop + clubSize / 2, 22, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFF9EC';
-    ctx.fill();
-    ctx.strokeStyle = '#B89162';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.font = '800 12.2px ' + FONT_FAMILY;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = '#FFF9EC';
-    ctx.strokeText('游戏圈', sideX, clubTop + clubSize + 4);
-    ctx.fillStyle = '#47311E';
-    ctx.fillText('游戏圈', sideX, clubTop + clubSize + 4);
-    ctx.restore();
+    } : null;
+    if (sysInfo.isWx) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(sideX, clubTop + clubSize / 2, 22, 0, Math.PI * 2);
+      ctx.fillStyle = '#FFF9EC';
+      ctx.fill();
+      ctx.strokeStyle = '#B89162';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.font = '800 12.2px ' + FONT_FAMILY;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#FFF9EC';
+      ctx.strokeText('游戏圈', sideX, clubTop + clubSize + 4);
+      ctx.fillStyle = '#47311E';
+      ctx.fillText('游戏圈', sideX, clubTop + clubSize + 4);
+      ctx.restore();
+    }
 
     this._drawSideIconBtn(ctx, {
       id: 'open_tasks', cx: sideX, cy: sideStartY, icon: 'tasks', label: '每日任务',
@@ -1031,8 +1062,20 @@
     // 注：完整《健康游戏忠告》统一在开屏页展示（含标题与 64 字全文），
     // 局内不再重复，避免出现截断文本被判“信息不全”。
 
-    // 5. 底部紧凑复古木纹三栏导航（图鉴 | 主页[微凸] | 时光选卷）
+    // 5. 底部紧凑复古木纹三栏导航（图鉴 | 主页 | 时光选卷）
+    this.renderBottomNav(ctx, sysInfo, state.activeBottomTab || 'home');
+  };
+
+  /**
+   * 底部三栏主导航（在首页、图鉴馆、时光选卷之间保持一致高亮与一键切换）
+   */
+  CanvasUI.prototype.renderBottomNav = function (ctx, sysInfo, activeKey) {
+    var w = sysInfo.width, h = sysInfo.height;
+    var bottomPad = Math.min(12, Math.floor((sysInfo.safeBottom || 0) * 0.45));
+    var bottomNavH = 42 + bottomPad;
     var navTop = h - bottomNavH;
+    var curKey = activeKey || 'home';
+
     ctx.save();
     var navBg = ctx.createLinearGradient(0, navTop, 0, h);
     navBg.addColorStop(0, '#9E744A');
@@ -1049,14 +1092,15 @@
 
     var tabW = w / 3;
     var tabs = [
-      { id: 'open_gallery', label: '图鉴', active: false },
-      { id: 'home_tab_noop', label: '主页', active: true },
-      { id: 'open_chapters', label: '时光选卷', active: false }
+      { id: 'open_gallery', key: 'gallery', label: '图鉴' },
+      { id: 'switch_home_tab', key: 'home', label: '主页' },
+      { id: 'open_chapters', key: 'chapters', label: '时光选卷' }
     ];
     for (var t = 0; t < tabs.length; t++) {
       var tb = tabs[t];
+      var isActive = (tb.key === curKey);
       var tx = t * tabW;
-      if (tb.active) {
+      if (isActive) {
         ctx.save();
         ctx.fillStyle = '#B88958';
         ctx.strokeStyle = '#EAD0A3';
@@ -1067,13 +1111,13 @@
         ctx.restore();
       }
       ctx.save();
-      ctx.fillStyle = tb.active ? '#FFFDF5' : '#E7D1B2';
-      ctx.font = (tb.active ? '800 14px ' : '700 13px ') + FONT_FAMILY;
+      ctx.fillStyle = isActive ? '#FFFDF5' : '#E7D1B2';
+      ctx.font = (isActive ? '800 14px ' : '700 13px ') + FONT_FAMILY;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(tb.label, tx + tabW / 2, navTop + (bottomNavH - bottomPad) / 2);
       ctx.restore();
-      if (!tb.active) {
+      if (!isActive) {
         this.registerHit(tb.id, tx, navTop, tabW, bottomNavH);
       }
     }
@@ -2537,9 +2581,11 @@
   CanvasUI.prototype.renderChaptersModal = function (ctx, sysInfo, state) {
     var w = sysInfo.width, h = sysInfo.height;
     var chapters = state.chapters || [];
+    var bottomPad = Math.min(12, Math.floor((sysInfo.safeBottom || 0) * 0.45));
+    var bottomNavH = 42 + bottomPad;
     var cardW = Math.min(356, w - 20);
-    var cardH = Math.min(540, h - 54);
-    var card = this._drawModalCard(ctx, w, h, cardW, cardH, {
+    var cardH = Math.min(524, h - bottomNavH - 48);
+    var card = this._drawModalCard(ctx, w, h - bottomNavH, cardW, cardH, {
       title: '二十卷时光目录',
       closeId: 'close_submodal'
     });
@@ -2652,244 +2698,841 @@
   };
 
   /**
-   * 图鉴收藏弹窗（FR-204：按主题辑分页陈列全部已通关原图，点击放大查看并保存壁纸）
+   * 图鉴收藏馆（FR-204：统一对齐「二十卷时光相册」+ 支持「已收集」筛选 + 3:4 竖版拍立得双列丝滑画册）
    */
   CanvasUI.prototype.renderGalleryModal = function (ctx, sysInfo, state) {
     var w = sysInfo.width, h = sysInfo.height;
-    var card = this._drawModalCard(ctx, w, h, Math.min(356, w - 20), Math.min(532, h - 56), {
-      title: '时光图鉴馆',
-      closeId: 'close_submodal'
-    });
-    var themes = state.themes;
-    var curThemeId = state.galleryThemeId || themes[0].id;
-    var curTheme = null;
-    for (var t = 0; t < themes.length; t++) {
-      if (themes[t].id === curThemeId) curTheme = themes[t];
-    }
-    if (!curTheme) curTheme = themes[0];
+    var bottomPad = Math.min(12, Math.floor((sysInfo.safeBottom || 0) * 0.45));
+    var bottomNavH = 42 + bottomPad;
+    var navTop = h - bottomNavH;
 
-    // 主题辑切换标签栏（主题多于 5 个时折行陈列）
-    var tabGap = 4;
+    ctx.fillStyle = 'rgba(30, 19, 10, 0.64)';
+    ctx.fillRect(0, 0, w, navTop);
+    this.registerHit('modal_backdrop', 0, 0, w, navTop);
+
+    var hasMenu = !!(sysInfo.menuRect && sysInfo.menuRect.bottom);
+    var topClear = Math.max((sysInfo.safeTop || 18) + 26, hasMenu ? (sysInfo.menuRect.bottom + 20) : 56);
+    var botLimit = navTop - 10;
+    var availH = Math.max(360, botLimit - topClear);
+    var cardW = Math.min(362, w - 18);
+    var cardH = Math.min(656, availH);
+    var cx = Math.floor((w - cardW) / 2);
+    var cy = Math.floor(topClear + (availH - cardH) / 2);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(22, 12, 4, 0.42)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    var bgGrad = ctx.createLinearGradient(cx, cy, cx, cy + cardH);
+    bgGrad.addColorStop(0, '#FFFDF7');
+    bgGrad.addColorStop(1, '#F5E9D0');
+    ctx.fillStyle = bgGrad;
+    roundRect(ctx, cx, cy, cardW, cardH, 20);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = '#9E7348';
+    ctx.lineWidth = 2.3;
+    roundRect(ctx, cx, cy, cardW, cardH, 20);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(176, 134, 82, 0.34)';
+    ctx.lineWidth = 1.1;
+    if (ctx.setLineDash) ctx.setLineDash([5, 4]);
+    roundRect(ctx, cx + 6.5, cy + 6.5, cardW - 13, cardH - 13, 14);
+    ctx.stroke();
+    if (ctx.setLineDash) ctx.setLineDash([]);
+    ctx.restore();
+
+    var bannerW = 186, bannerH = 36;
+    var bx = Math.floor(w / 2 - bannerW / 2);
+    var by = cy - 17;
+    ctx.save();
+    ctx.shadowColor = 'rgba(42, 22, 8, 0.30)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 3;
+    var bGrad = ctx.createLinearGradient(bx, by, bx, by + bannerH);
+    bGrad.addColorStop(0, '#9E6533');
+    bGrad.addColorStop(1, '#70411A');
+    ctx.fillStyle = bGrad;
+    roundRect(ctx, bx, by, bannerW, bannerH, 18);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = '#F2D29B';
+    ctx.lineWidth = 1.6;
+    roundRect(ctx, bx + 1.5, by + 1.5, bannerW - 3, bannerH - 3, 16.5);
+    ctx.stroke();
+    ctx.fillStyle = '#F5CF7A';
+    ctx.beginPath();
+    ctx.arc(bx + 14, by + bannerH / 2, 2.8, 0, Math.PI * 2);
+    ctx.arc(bx + bannerW - 14, by + bannerH / 2, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFDF5';
+    ctx.font = '800 16px ' + FONT_FAMILY;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('时光图鉴馆', w / 2, by + bannerH / 2 + 0.5);
+    ctx.restore();
+
+    var closeCx = cx + cardW - 21;
+    var closeCy = cy + 18;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(closeCx, closeCy, 11.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#C9503C';
+    ctx.fill();
+    ctx.strokeStyle = '#FFF8EC';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(closeCx - 4, closeCy - 4);
+    ctx.lineTo(closeCx + 4, closeCy + 4);
+    ctx.moveTo(closeCx + 4, closeCy - 4);
+    ctx.lineTo(closeCx - 4, closeCy + 4);
+    ctx.stroke();
+    ctx.restore();
+    this.registerHit('close_submodal', closeCx - 17, closeCy - 17, 34, 34);
+
+    var levels = state.levels || [];
+    var chapters = state.chapters || [];
+    var unlockAll = !!(state.save.settings && state.save.settings.unlockAllPrototype);
+    var starsMap = (state.save && state.save.stars) || {};
+
+    var collectedLevels = [];
+    for (var li = 0; li < levels.length; li++) {
+      var lvObj = levels[li];
+      if ((starsMap[lvObj.id] || 0) > 0 || unlockAll) {
+        collectedLevels.push(lvObj);
+      }
+    }
+    var totalCollected = collectedLevels.length;
+    var totalCount = levels.length;
+    var mode = state.galleryMode === 'collected' ? 'collected' : 'chapter';
+    var pickerOpen = (mode === 'chapter' && !!state.galleryPickerOpen);
+
     var padX = 14;
-    var tabCols = themes.length > 5 ? 4 : themes.length;
-    var tabRows = Math.ceil(themes.length / tabCols);
-    var tabW = Math.floor((card.w - padX * 2 - tabGap * (tabCols - 1)) / tabCols);
-    var tabH = themes.length > 5 ? 26 : 30;
-    var tabY = card.y + 34;
-    for (var i = 0; i < themes.length; i++) {
-      var th = themes[i];
-      var active = th.id === curTheme.id;
-      var tRow = Math.floor(i / tabCols);
-      var tCol = i % tabCols;
-      this.drawButton(ctx, {
-        id: 'gallery_switch_theme',
-        data: { themeId: th.id },
-        x: card.x + padX + tCol * (tabW + tabGap),
-        y: tabY + tRow * (tabH + tabGap),
-        w: tabW,
-        h: tabH,
-        radius: 8,
-        variant: active ? 'primary' : 'secondary',
-        label: th.name,
-        fontSize: themes.length > 5 ? 10.5 : 11.5
-      });
-    }
-    var tabShift = (tabRows - 1) * (tabH + tabGap);
+    var innerW = cardW - padX * 2;
 
-    var themeUnlocked = state.economy.isThemeUnlocked(curTheme.id);
-    var themeLevels = [];
-    var collectedCount = 0;
-    for (var j = 0; j < state.levels.length; j++) {
-      var lv = state.levels[j];
-      if (lv.themeId === curTheme.id) {
-        themeLevels.push(lv);
-        if ((state.save.stars[lv.id] || 0) > 0) collectedCount++;
+    var row1Y = cy + 34;
+    var segW = 156, segH = 27;
+    var segX = cx + cardW - padX - segW;
+    var progMaxW = Math.max(112, segX - (cx + padX) - 10);
+
+    ctx.save();
+    ctx.fillStyle = COLORS.textDark;
+    ctx.font = '800 12px ' + FONT_FAMILY;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('已典藏 ' + totalCollected + ' / ' + totalCount + ' 幅', cx + padX + 2, row1Y + 1);
+
+    var barX = cx + padX + 2;
+    var barY = row1Y + 19;
+    var barW = Math.min(142, progMaxW);
+    ctx.fillStyle = '#E4D3B5';
+    roundRect(ctx, barX, barY, barW, 6.5, 3.2);
+    ctx.fill();
+    var totalPct = totalCount > 0 ? Math.min(1, totalCollected / totalCount) : 0;
+    if (totalPct > 0) {
+      var pGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+      pGrad.addColorStop(0, '#E89B3C');
+      pGrad.addColorStop(1, '#C86420');
+      ctx.fillStyle = pGrad;
+      roundRect(ctx, barX, barY, Math.max(6.5, barW * totalPct), 6.5, 3.2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#EAE0CE';
+    ctx.strokeStyle = '#D3BC97';
+    ctx.lineWidth = 1;
+    roundRect(ctx, segX, row1Y, segW, segH, 13.5);
+    ctx.fill();
+    ctx.stroke();
+
+    var halfSegW = Math.floor((segW - 4) / 2);
+    var segItems = [
+      { key: 'chapter', label: '按卷浏览', x: segX + 2 },
+      { key: 'collected', label: '已收集(' + totalCollected + ')', x: segX + 2 + halfSegW }
+    ];
+    for (var si = 0; si < segItems.length; si++) {
+      var sg = segItems[si];
+      var sActive = (mode === sg.key);
+      if (sActive) {
+        var sgGrad = ctx.createLinearGradient(sg.x, row1Y + 2, sg.x, row1Y + segH - 2);
+        sgGrad.addColorStop(0, '#F0A442');
+        sgGrad.addColorStop(1, '#D37118');
+        ctx.fillStyle = sgGrad;
+        roundRect(ctx, sg.x, row1Y + 2, halfSegW, segH - 4, 11.5);
+        ctx.fill();
+      }
+      ctx.fillStyle = sActive ? '#FFFDF8' : '#6E5035';
+      ctx.font = (sActive ? '800 11px ' : '700 10.8px ') + FONT_FAMILY;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(sg.label, sg.x + halfSegW / 2, row1Y + segH / 2 + 0.5);
+      this.registerHit('gallery_set_mode', sg.x, row1Y, halfSegW, segH, { mode: sg.key });
+    }
+    ctx.restore();
+
+    var chCount = Math.max(1, chapters.length);
+    var chIdx = Math.max(0, Math.min(chCount - 1, state.galleryChapterIndex || 0));
+    var curCh = chapters[chIdx] || { id: 'ch1', index: 1, name: '蝉鸣夏日', desc: '', startLevel: 1, endLevel: 10, color: '#558B5B' };
+
+    var chapterLevels = [];
+    var chCollectedCount = 0;
+    for (var ci = 0; ci < levels.length; ci++) {
+      var clv = levels[ci];
+      if (clv.chapterId === curCh.id || (clv.id >= curCh.startLevel && clv.id <= curCh.endLevel)) {
+        chapterLevels.push(clv);
+        if ((starsMap[clv.id] || 0) > 0 || unlockAll) chCollectedCount++;
       }
     }
 
-    ctx.save();
-    ctx.fillStyle = COLORS.textMuted;
-    ctx.font = '600 11.5px ' + FONT_FAMILY;
-    ctx.textAlign = 'center';
-    var statusStr = curTheme.desc + ' · 已收集 ' + collectedCount + '/' + themeLevels.length;
-    if (collectedCount === themeLevels.length && themeLevels.length > 0) {
-      statusStr += '（本辑已集齐！）';
+    var gridTop;
+    if (mode === 'chapter') {
+      var navBarY = cy + 67;
+      var navBarH = 44;
+      ctx.save();
+      ctx.fillStyle = '#F6E9CF';
+      ctx.strokeStyle = '#D7BC92';
+      ctx.lineWidth = 1.2;
+      roundRect(ctx, cx + padX, navBarY, innerW, navBarH, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      this.drawButton(ctx, {
+        id: 'gallery_prev_chapter',
+        x: cx + padX + 5,
+        y: navBarY + 7,
+        w: 30,
+        h: 29,
+        radius: 8,
+        variant: 'secondary',
+        disabled: chIdx <= 0,
+        label: '‹',
+        fontSize: 15
+      });
+
+      this.drawButton(ctx, {
+        id: 'gallery_next_chapter',
+        x: cx + cardW - padX - 35,
+        y: navBarY + 7,
+        w: 30,
+        h: 29,
+        radius: 8,
+        variant: 'secondary',
+        disabled: chIdx >= chCount - 1,
+        label: '›',
+        fontSize: 15
+      });
+
+      var midX = cx + padX + 39;
+      var midW = innerW - 78;
+      ctx.save();
+      var titleTxt = '第' + curCh.index + '卷 ·《' + curCh.name + '》 ' + (pickerOpen ? '▴' : '▾');
+      ctx.font = '800 13px ' + FONT_FAMILY;
+      var twMeasure = ctx.measureText(titleTxt).width;
+      var dotX = w / 2 - twMeasure / 2 - 8;
+      ctx.beginPath();
+      ctx.arc(Math.max(midX + 6, dotX), navBarY + 14.5, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = curCh.color || '#8C6239';
+      ctx.fill();
+
+      ctx.fillStyle = COLORS.textDark;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(titleTxt, w / 2 + 3, navBarY + 14.5);
+
+      var subChTxt = curCh.startLevel + '-' + curCh.endLevel + '关 · 本卷已集 ' + chCollectedCount + '/' + chapterLevels.length + ' 幅';
+      if (chapterLevels.length > 0 && chCollectedCount >= chapterLevels.length) {
+        subChTxt += ' ★已集齐';
+        ctx.fillStyle = '#387540';
+      } else {
+        ctx.fillStyle = COLORS.textMuted;
+      }
+      ctx.font = '600 10.5px ' + FONT_FAMILY;
+      ctx.fillText(fitSingleLine(ctx, subChTxt, midW - 6), w / 2, navBarY + 32);
+      ctx.restore();
+      this.registerHit('gallery_toggle_picker', midX, navBarY + 2, midW, navBarH - 4);
+
+      gridTop = navBarY + navBarH + 8;
+    } else {
+      var tipBarY = cy + 67;
+      var tipBarH = 26;
+      ctx.save();
+      ctx.fillStyle = '#F6EBDA';
+      ctx.strokeStyle = '#E1CCA8';
+      ctx.lineWidth = 1;
+      roundRect(ctx, cx + padX, tipBarY, innerW, tipBarH, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#7E5E3E';
+      ctx.font = '600 10.8px ' + FONT_FAMILY;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('点击任意已点亮画作可赏析年代故事、保存高清手机壁纸', w / 2, tipBarY + tipBarH / 2 + 0.5);
+      ctx.restore();
+      gridTop = tipBarY + tipBarH + 8;
     }
-    ctx.fillText(statusStr, w / 2, tabY + 45 + tabShift);
-    ctx.restore();
 
-    var pageSize = 2;
-    var totalPages = Math.max(1, Math.ceil(themeLevels.length / pageSize));
-    var curPage = Math.max(0, Math.min(totalPages - 1, state.galleryPage || 0));
-    var startIdx = curPage * pageSize;
+    var gridBottom = cy + cardH - 12;
+    var viewH = Math.max(180, gridBottom - gridTop);
 
-    var listY = tabY + 58 + tabShift;
-    var itemH = 122;
+    if (pickerOpen) {
+      var pColGap = 8, pRowGap = 7;
+      var pCols = 2;
+      var pRows = Math.ceil(chapters.length / pCols);
+      var pItemW = Math.floor((innerW - pColGap) / pCols);
+      var pItemH = 48;
+      var pTotalH = pRows * pItemH + Math.max(0, pRows - 1) * pRowGap + 6;
+      var pMaxScroll = Math.max(0, pTotalH - viewH);
+      var pScrollY = Math.max(0, Math.min(pMaxScroll, state.galleryScrollY || 0));
 
-    for (var k = 0; k < pageSize && (startIdx + k) < themeLevels.length; k++) {
-      var item = themeLevels[startIdx + k];
-      var iy = listY + k * (itemH + 8);
-
-      var stars = state.save.stars[item.id] || 0;
-      var isCollected = stars > 0 || !!(state.save.settings && state.save.settings.unlockAllPrototype);
+      this.galleryViewport = {
+        x: cx + padX, top: gridTop, bottom: gridBottom, w: innerW, viewH: viewH, maxScrollY: pMaxScroll
+      };
 
       ctx.save();
-      ctx.fillStyle = '#F9F1E2';
-      ctx.strokeStyle = isCollected ? '#8EB68E' : COLORS.cardBorder;
+      roundRect(ctx, cx + padX - 2, gridTop, innerW + 4, viewH, 10);
+      ctx.clip();
+
+      for (var pi = 0; pi < chapters.length; pi++) {
+        var pch = chapters[pi];
+        var pr = Math.floor(pi / pCols);
+        var pc = pi % pCols;
+        var px = cx + padX + pc * (pItemW + pColGap);
+        var py = gridTop + pr * (pItemH + pRowGap) - pScrollY;
+        if (py + pItemH < gridTop - 10 || py > gridBottom + 10) continue;
+
+        var pCleared = 0, pTotal = 0;
+        for (var q = 0; q < levels.length; q++) {
+          if (levels[q].chapterId === pch.id || (levels[q].id >= pch.startLevel && levels[q].id <= pch.endLevel)) {
+            pTotal++;
+            if ((starsMap[levels[q].id] || 0) > 0 || unlockAll) pCleared++;
+          }
+        }
+        var isCurPick = (pi === chIdx);
+        var isFullPick = (pTotal > 0 && pCleared >= pTotal);
+
+        ctx.save();
+        ctx.fillStyle = isCurPick ? '#FDEFD9' : '#FFF9EE';
+        ctx.strokeStyle = isCurPick ? '#D47218' : (isFullPick ? '#73A678' : '#D9C4A3');
+        ctx.lineWidth = isCurPick ? 1.8 : 1.1;
+        roundRect(ctx, px, py, pItemW, pItemH, 9);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = pch.color || '#8C6239';
+        roundRect(ctx, px, py, 5, pItemH, 2.5);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.textDark;
+        ctx.font = '800 12px ' + FONT_FAMILY;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(fitSingleLine(ctx, '第' + pch.index + '卷 · ' + pch.name, pItemW - 18), px + 11, py + 8);
+
+        ctx.fillStyle = isFullPick ? '#387540' : COLORS.textMuted;
+        ctx.font = '600 10.2px ' + FONT_FAMILY;
+        ctx.fillText(pch.startLevel + '-' + pch.endLevel + '关 · 已集 ' + pCleared + '/' + (pTotal || 10) + (isFullPick ? ' ✓' : ''), px + 11, py + 27);
+        ctx.restore();
+
+        var pHitTop = Math.max(gridTop, py);
+        var pHitBot = Math.min(gridBottom, py + pItemH);
+        if (pHitBot - pHitTop >= 20) {
+          this.registerHit('gallery_select_chapter', px, pHitTop, pItemW, pHitBot - pHitTop, { chapterIndex: pi });
+        }
+      }
+
+      if (pMaxScroll > 0) {
+        var ptrkX = cx + cardW - 8;
+        var ptrkH = viewH - 12;
+        var pthmH = Math.max(24, Math.round(ptrkH * (viewH / pTotalH)));
+        var pthmY = gridTop + 6 + Math.round((ptrkH - pthmH) * (pScrollY / pMaxScroll));
+        ctx.fillStyle = 'rgba(138, 103, 65, 0.16)';
+        roundRect(ctx, ptrkX, gridTop + 6, 3.5, ptrkH, 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(122, 78, 38, 0.56)';
+        roundRect(ctx, ptrkX, pthmY, 3.5, pthmH, 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    var displayLevels = (mode === 'collected') ? collectedLevels : chapterLevels;
+    if (displayLevels.length === 0) {
+      this.galleryViewport = { x: cx + padX, top: gridTop, bottom: gridBottom, w: innerW, viewH: viewH, maxScrollY: 0 };
+      var emptyH = Math.min(256, viewH - 16);
+      var emptyY = gridTop + Math.floor((viewH - emptyH) / 2);
+      ctx.save();
+      ctx.fillStyle = '#FAF1E2';
+      ctx.strokeStyle = '#DFC9A6';
       ctx.lineWidth = 1.3;
-      roundRect(ctx, card.x + padX, iy, card.w - padX * 2, itemH, 14);
+      roundRect(ctx, cx + padX, emptyY, innerW, emptyH, 14);
       ctx.fill();
       ctx.stroke();
 
-      // 左侧缩略图
-      var tw = 122, thH = 92;
-      var tx = card.x + padX + 10, ty = iy + 15;
-      roundRect(ctx, tx, ty, tw, thH, 8);
+      var iconCx = w / 2, iconCy = emptyY + 58;
+      ctx.save();
+      ctx.translate(iconCx, iconCy);
+      ctx.rotate(-0.06);
+      ctx.fillStyle = '#FFFDF8';
+      ctx.strokeStyle = '#B8956A';
+      ctx.lineWidth = 1.6;
+      roundRect(ctx, -28, -32, 56, 66, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#E8D8BE';
+      roundRect(ctx, -22, -26, 44, 44, 3);
+      ctx.fill();
+      ctx.fillStyle = '#B5895A';
+      ctx.beginPath();
+      ctx.arc(-8, -12, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-20, 14);
+      ctx.lineTo(-6, -2);
+      ctx.lineTo(5, 8);
+      ctx.lineTo(13, -1);
+      ctx.lineTo(20, 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = COLORS.textDark;
+      ctx.font = '800 15px ' + FONT_FAMILY;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('暂未典藏童年画作', w / 2, emptyY + 116);
+
+      ctx.fillStyle = COLORS.textMuted;
+      ctx.font = '500 11.5px ' + FONT_FAMILY;
+      ctx.textAlign = 'left';
+      wrapText(ctx, '每通关 1 关，即可点亮对应 3:4 怀旧水彩原画、解锁年代小故事并免费保存高清壁纸。', cx + padX + 24, emptyY + 142, innerW - 48, 17, 2);
+      ctx.restore();
+
+      var ctaW = Math.min(224, innerW - 40);
+      this.drawButton(ctx, {
+        id: 'gallery_start_first',
+        x: Math.floor(w / 2 - ctaW / 2),
+        y: emptyY + emptyH - 54,
+        w: ctaW,
+        h: 40,
+        radius: 20,
+        variant: 'primary',
+        label: '去闯第 1 关点亮首幅画作 ›',
+        fontSize: 13
+      });
+      return;
+    }
+
+    var colGap = 10, rowGap = 10, cols = 2;
+    var rows = Math.ceil(displayLevels.length / cols);
+    var itemW = Math.floor((innerW - colGap) / cols);
+    var pPad = 6;
+    var imgW = itemW - pPad * 2;
+    var imgH = Math.round(imgW * 1.24);
+    var footH = 44;
+    var itemH = pPad + imgH + footH;
+    var totalContentH = rows * itemH + Math.max(0, rows - 1) * rowGap + 8;
+    var maxScrollY = Math.max(0, totalContentH - viewH);
+    var scrollY = Math.max(0, Math.min(maxScrollY, state.galleryScrollY || 0));
+
+    this.galleryViewport = {
+      x: cx + padX, top: gridTop, bottom: gridBottom, w: innerW, viewH: viewH, maxScrollY: maxScrollY
+    };
+
+    ctx.save();
+    roundRect(ctx, cx + padX - 2, gridTop, innerW + 4, viewH, 10);
+    ctx.clip();
+
+    for (var k = 0; k < displayLevels.length; k++) {
+      var item = displayLevels[k];
+      var rIdx = Math.floor(k / cols);
+      var cIdx = k % cols;
+      var ix = cx + padX + cIdx * (itemW + colGap);
+      var iy = gridTop + 2 + rIdx * (itemH + rowGap) - scrollY;
+
+      if (iy + itemH < gridTop - 24 || iy > gridBottom + 24) {
+        if (iy + itemH >= gridTop - 260 && iy <= gridBottom + 260) {
+          var nearCollected = (starsMap[item.id] || 0) > 0 || unlockAll;
+          if (nearCollected && state.ensureThumb) state.ensureThumb(item);
+        }
+        continue;
+      }
+
+      var stars = starsMap[item.id] || 0;
+      var isCollected = stars > 0 || unlockAll;
+      var isPlayable = state.economy
+        ? state.economy.isLevelUnlocked(item.id)
+        : (unlockAll || item.id <= (state.save.unlockedLevel || 1));
+
+      if (isCollected && state.ensureThumb) {
+        state.ensureThumb(item);
+      }
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(46, 28, 12, 0.14)';
+      ctx.shadowBlur = 7;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = isCollected ? '#FFFDF8' : '#F4E9D5';
+      roundRect(ctx, ix, iy, itemW, itemH, 10);
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = isCollected ? '#9DBA96' : '#D5BF9D';
+      ctx.lineWidth = isCollected ? 1.5 : 1.1;
+      roundRect(ctx, ix, iy, itemW, itemH, 10);
+      ctx.stroke();
+
+      var imgX = ix + pPad;
+      var imgY = iy + pPad;
+
+      ctx.save();
+      roundRect(ctx, imgX, imgY, imgW, imgH, 6);
       ctx.clip();
-      var img = state.getThumb(item.thumb) || state.getCachedImage(item.img);
-      if (img && isCollected) {
-        drawImageCover(ctx, img, tx, ty, tw, thH);
-      } else {
-        ctx.fillStyle = '#DDD0BA';
-        ctx.fillRect(tx, ty, tw, thH);
+      var thumbImg = isCollected ? (state.getThumb(item.thumb) || state.getCachedImage(item.img)) : null;
+      if (isCollected && thumbImg) {
+        drawImageCover(ctx, thumbImg, imgX, imgY, imgW, imgH);
+      } else if (isCollected) {
+        ctx.fillStyle = '#EFE2CA';
+        ctx.fillRect(imgX, imgY, imgW, imgH);
         ctx.fillStyle = COLORS.textMuted;
-        ctx.font = '700 12px ' + FONT_FAMILY;
+        ctx.font = '700 11.5px ' + FONT_FAMILY;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('通关第' + item.id + '关解锁', tx + tw / 2, ty + thH / 2);
+        ctx.fillText('画作显影中…', imgX + imgW / 2, imgY + imgH / 2);
+      } else {
+        var slotGrad = ctx.createLinearGradient(imgX, imgY, imgX, imgY + imgH);
+        slotGrad.addColorStop(0, '#EAE0CE');
+        slotGrad.addColorStop(1, '#DFCFB0');
+        ctx.fillStyle = slotGrad;
+        ctx.fillRect(imgX, imgY, imgW, imgH);
+
+        ctx.strokeStyle = 'rgba(138, 103, 65, 0.30)';
+        ctx.lineWidth = 1;
+        if (ctx.setLineDash) ctx.setLineDash([4, 3]);
+        roundRect(ctx, imgX + 7, imgY + 7, imgW - 14, imgH - 14, 4);
+        ctx.stroke();
+        if (ctx.setLineDash) ctx.setLineDash([]);
+
+        ctx.fillStyle = 'rgba(148, 110, 70, 0.28)';
+        var cLen = 12;
+        ctx.beginPath();
+        ctx.moveTo(imgX + 3, imgY + 3); ctx.lineTo(imgX + 3 + cLen, imgY + 3); ctx.lineTo(imgX + 3, imgY + 3 + cLen);
+        ctx.moveTo(imgX + imgW - 3, imgY + 3); ctx.lineTo(imgX + imgW - 3 - cLen, imgY + 3); ctx.lineTo(imgX + imgW - 3, imgY + 3 + cLen);
+        ctx.moveTo(imgX + 3, imgY + imgH - 3); ctx.lineTo(imgX + 3 + cLen, imgY + imgH - 3); ctx.lineTo(imgX + 3, imgY + imgH - 3 - cLen);
+        ctx.moveTo(imgX + imgW - 3, imgY + imgH - 3); ctx.lineTo(imgX + imgW - 3 - cLen, imgY + imgH - 3); ctx.lineTo(imgX + imgW - 3, imgY + imgH - 3 - cLen);
+        ctx.fill();
+
+        var mCx = imgX + imgW / 2;
+        var mCy = imgY + imgH / 2 - 12;
+        ctx.beginPath();
+        ctx.arc(mCx, mCy, 21, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 250, 240, 0.62)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148, 110, 70, 0.42)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.strokeStyle = '#9C7A56';
+        ctx.lineWidth = 1.4;
+        roundRect(ctx, mCx - 9, mCy - 9, 18, 18, 3);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(mCx, mCy - 9); ctx.lineTo(mCx, mCy + 9);
+        ctx.moveTo(mCx - 9, mCy); ctx.lineTo(mCx + 9, mCy);
+        ctx.stroke();
+
+        ctx.fillStyle = '#6E5237';
+        ctx.font = '800 12px ' + FONT_FAMILY;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('第 ' + item.id + ' 关', mCx, imgY + imgH / 2 + 23);
+        ctx.fillStyle = '#94785B';
+        ctx.font = '600 10.2px ' + FONT_FAMILY;
+        ctx.fillText('通关点亮原画', mCx, imgY + imgH / 2 + 40);
+      }
+
+      ctx.fillStyle = isCollected ? 'rgba(42, 26, 14, 0.66)' : 'rgba(110, 82, 55, 0.18)';
+      roundRect(ctx, imgX + 5, imgY + 5, 42, 17, 8.5);
+      ctx.fill();
+      ctx.fillStyle = isCollected ? '#FFFDF8' : '#6E5237';
+      ctx.font = '700 10px ' + FONT_FAMILY;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('第' + item.id + '关', imgX + 26, imgY + 13.5);
+
+      if (isCollected) {
+        ctx.save();
+        ctx.translate(imgX + imgW - 22, imgY + imgH - 15);
+        ctx.rotate(-0.12);
+        ctx.fillStyle = 'rgba(255, 250, 240, 0.90)';
+        roundRect(ctx, -17, -9.5, 34, 19, 3);
+        ctx.fill();
+        ctx.strokeStyle = '#C83E2B';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = '#C83E2B';
+        ctx.font = '800 10px ' + FONT_FAMILY;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('已藏', 0, 0.5);
+        ctx.restore();
       }
       ctx.restore();
 
-      // 右侧年代小知识与查看按钮
-      var rx = card.x + padX + 142;
-      var rw = card.w - padX * 2 - 150;
-      ctx.save();
-      ctx.fillStyle = COLORS.textDark;
-      ctx.font = '700 13.5px ' + FONT_FAMILY;
-      ctx.textAlign = 'left';
-      ctx.fillText(item.id + '. ' + item.name, rx, iy + 22);
+      var titleBaseY = imgY + imgH + 14;
+      ctx.fillStyle = isCollected ? COLORS.textDark : '#6E5237';
+      ctx.font = '800 12.2px ' + FONT_FAMILY;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(fitSingleLine(ctx, item.name, itemW - 14), ix + itemW / 2, titleBaseY);
 
-      ctx.fillStyle = COLORS.textMuted;
-      ctx.font = '500 11px ' + FONT_FAMILY;
-      wrapText(ctx, isCollected ? item.story : '通关该关卡后即可解锁完整怀旧插画、年代故事与高清壁纸保存。', rx, iy + 40, rw, 14.5);
+      var metaY = imgY + imgH + 32;
+      if (isCollected) {
+        var dispStars = stars > 0 ? stars : 3;
+        for (var st = 0; st < 3; st++) {
+          this.drawStar(ctx, ix + 14 + st * 12, metaY, 4.6, st < dispStars);
+        }
+        ctx.fillStyle = COLORS.accentDark;
+        ctx.font = '700 10.5px ' + FONT_FAMILY;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('赏析壁纸 ›', ix + itemW - 8, metaY + 0.5);
+      } else {
+        var pillW = itemW - 18, pillH = 17;
+        var pillX = ix + 9, pillY = metaY - pillH / 2;
+        ctx.fillStyle = isPlayable ? 'rgba(75, 139, 82, 0.15)' : 'rgba(138, 103, 65, 0.13)';
+        roundRect(ctx, pillX, pillY, pillW, pillH, 8.5);
+        ctx.fill();
+        ctx.fillStyle = isPlayable ? '#387540' : '#86694D';
+        ctx.font = '700 10px ' + FONT_FAMILY;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(isPlayable ? '去闯本关点亮 ›' : '待解锁 · 点击查看 ›', ix + itemW / 2, metaY + 0.5);
+      }
       ctx.restore();
 
-      if (isCollected) {
-        this.drawButton(ctx, {
-          id: 'gallery_view_detail',
-          data: { levelId: item.id },
-          x: rx,
-          y: iy + itemH - 34,
-          w: rw,
-          h: 26,
-          radius: 8,
-          variant: 'primary',
-          label: '放大查看 & 保存壁纸',
-          fontSize: 11.5
-        });
+      var hitTop = Math.max(gridTop, iy);
+      var hitBot = Math.min(gridBottom, iy + itemH);
+      if (hitBot - hitTop >= 28) {
+        this.registerHit(
+          isCollected ? 'gallery_view_detail' : 'gallery_goto_level',
+          ix, hitTop, itemW, hitBot - hitTop, { levelId: item.id }
+        );
       }
     }
 
-    // 图鉴分页导航栏
-    var pagerY = listY + pageSize * (itemH + 8) + 2;
-    this.drawButton(ctx, {
-      id: 'gallery_prev_page',
-      x: card.x + padX + 24,
-      y: pagerY,
-      w: 76,
-      h: 28,
-      radius: 14,
-      variant: 'secondary',
-      disabled: curPage <= 0,
-      label: '‹ 上一页',
-      fontSize: 12
-    });
-    ctx.save();
-    ctx.fillStyle = COLORS.textDark;
-    ctx.font = '700 12.5px ' + FONT_FAMILY;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText((curPage + 1) + ' / ' + totalPages + ' 页', w / 2, pagerY + 14);
+    if (maxScrollY > 0) {
+      var trkX = cx + cardW - 8;
+      var trkY = gridTop + 6;
+      var trkH = viewH - 12;
+      var thmH = Math.max(28, Math.round(trkH * (viewH / totalContentH)));
+      var thmY = trkY + Math.round((trkH - thmH) * (scrollY / maxScrollY));
+      ctx.fillStyle = 'rgba(138, 103, 65, 0.16)';
+      roundRect(ctx, trkX, trkY, 3.5, trkH, 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(122, 78, 38, 0.58)';
+      roundRect(ctx, trkX, thmY, 3.5, thmH, 2);
+      ctx.fill();
+    }
     ctx.restore();
-    this.drawButton(ctx, {
-      id: 'gallery_next_page',
-      x: card.x + card.w - padX - 100,
-      y: pagerY,
-      w: 76,
-      h: 28,
-      radius: 14,
-      variant: 'secondary',
-      disabled: curPage >= totalPages - 1,
-      label: '下一页 ›',
-      fontSize: 12
-    });
-
-    this.drawButton(ctx, {
-      id: 'close_submodal',
-      x: card.x + padX,
-      y: card.y + card.h - 50,
-      w: card.w - padX * 2,
-      h: 38,
-      variant: 'secondary',
-      label: '返回首页',
-      fontSize: 14
-    });
   };
 
   /**
-   * 图鉴大图预览与保存壁纸（按需申请相册权限，退出释放引用）
+   * 图鉴典藏明信片大图详情与保存壁纸（自适应屏幕高度零重叠 + 完整年代故事 + 左右翻阅已藏画作）
    */
-  CanvasUI.prototype.renderGalleryDetailOverlay = function (ctx, sysInfo, detailLevel, img) {
+  CanvasUI.prototype.renderGalleryDetailOverlay = function (ctx, sysInfo, detailOrState, legacyImg) {
     var w = sysInfo.width, h = sysInfo.height;
-    ctx.fillStyle = 'rgba(22, 15, 9, 0.92)';
+    var isStateObj = detailOrState && detailOrState.level;
+    var detailLevel = isStateObj ? detailOrState.level : detailOrState;
+    var img = isStateObj ? detailOrState.img : legacyImg;
+    var stars = isStateObj ? (detailOrState.stars || 3) : 3;
+    var bestRec = isStateObj ? detailOrState.bestRecord : null;
+    var collectedIds = (isStateObj && Array.isArray(detailOrState.collectedIds)) ? detailOrState.collectedIds : [];
+    var curIdx = isStateObj ? (detailOrState.curCollectedIndex || 0) : 0;
+
+    ctx.fillStyle = 'rgba(22, 14, 8, 0.90)';
     ctx.fillRect(0, 0, w, h);
     this.registerHit('modal_backdrop', 0, 0, w, h);
 
-    if (img) {
-      var maxW = w - 28;
-      var maxH = h * 0.54;
-      var ratio = img.width / img.height;
-      var dw = maxW, dh = dw / ratio;
-      if (dh > maxH) { dh = maxH; dw = dh * ratio; }
-      var dx = (w - dw) / 2;
-      var dy = sysInfo.safeTop + 78;
+    if (!detailLevel) return;
 
-      ctx.save();
-      ctx.fillStyle = '#FFF9EE';
-      roundRect(ctx, dx - 6, dy - 6, dw + 12, dh + 12, 12);
-      ctx.fill();
-      ctx.drawImage(img, dx, dy, dw, dh);
-      ctx.restore();
+    var hasMenu = !!(sysInfo.menuRect && sysInfo.menuRect.bottom);
+    var topSafe = Math.max((sysInfo.safeTop || 18) + 12, hasMenu ? (sysInfo.menuRect.bottom + 10) : 44);
+    var btnH = 46;
+    var btnY = h - Math.max(14, (sysInfo.safeBottom || 0) + 12) - btnH;
+    var availH = Math.max(360, btnY - 14 - topSafe);
 
-      // 年代故事卡片
-      var storyY = dy + dh + 22;
-      ctx.save();
-      ctx.fillStyle = '#FFF8E8';
-      ctx.font = '800 18px ' + FONT_FAMILY;
-      ctx.textAlign = 'center';
-      ctx.fillText('《' + detailLevel.name + '》 · ' + detailLevel.theme, w / 2, storyY);
+    var cardW = Math.min(348, w - 26);
+    var cardH = Math.min(616, availH);
+    var cardX = Math.floor((w - cardW) / 2);
+    var cardY = Math.floor(topSafe + (availH - cardH) / 2);
 
-      ctx.fillStyle = 'rgba(255, 245, 224, 0.88)';
-      ctx.font = '500 13px ' + FONT_FAMILY;
-      ctx.textAlign = 'left';
-      wrapText(ctx, detailLevel.story, 28, storyY + 28, w - 56, 20);
-      ctx.restore();
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    var cGrad = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardH);
+    cGrad.addColorStop(0, '#FFFDF8');
+    cGrad.addColorStop(1, '#F6EBD4');
+    ctx.fillStyle = cGrad;
+    roundRect(ctx, cardX, cardY, cardW, cardH, 18);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = '#C9AC82';
+    ctx.lineWidth = 1.8;
+    roundRect(ctx, cardX, cardY, cardW, cardH, 18);
+    ctx.stroke();
+
+    var headY = cardY + 12;
+    var chLabel = '第' + (detailLevel.chapterIndex || 1) + '卷 ·《' + (detailLevel.chapterName || detailLevel.theme || '怀旧画册') + '》';
+    ctx.fillStyle = '#F2E3C6';
+    ctx.font = '700 11px ' + FONT_FAMILY;
+    var chTagW = Math.min(186, Math.ceil(ctx.measureText(chLabel).width) + 18);
+    roundRect(ctx, cardX + 14, headY, chTagW, 22, 11);
+    ctx.fill();
+    ctx.fillStyle = '#6E4927';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(chLabel, cardX + 14 + chTagW / 2, headY + 11.5);
+
+    ctx.fillStyle = COLORS.textMuted;
+    ctx.font = '700 11.5px ' + FONT_FAMILY;
+    ctx.textAlign = 'right';
+    var rightTxt = '第 ' + detailLevel.id + ' 关';
+    if (collectedIds.length > 1 && curIdx >= 0) {
+      rightTxt += ' (' + (curIdx + 1) + '/' + collectedIds.length + ')';
+    }
+    ctx.fillText(rightTxt, cardX + cardW - 54, headY + 11.5);
+    for (var s = 0; s < 3; s++) {
+      this.drawStar(ctx, cardX + cardW - 42 + s * 12, headY + 11, 4.6, s < (stars > 0 ? stars : 3));
     }
 
-    var btnY = h - sysInfo.safeBottom - 70;
-    var halfW = Math.floor((w - 48 - 12) / 2);
+    var storyZoneH = 122;
+    var imgAreaTop = cardY + 40;
+    var maxImgW = cardW - 28;
+    var maxImgH = Math.max(170, cardH - 44 - storyZoneH);
+    var ratio = (img && img.width && img.height) ? (img.width / img.height) : 0.75;
+    var dh = maxImgH;
+    var dw = dh * ratio;
+    if (dw > maxImgW) {
+      dw = maxImgW;
+      dh = dw / ratio;
+    }
+    var dx = Math.floor(cardX + (cardW - dw) / 2);
+    var dy = Math.floor(imgAreaTop + (maxImgH - dh) / 2);
+
+    ctx.fillStyle = '#EFE2CA';
+    roundRect(ctx, dx - 4, dy - 4, dw + 8, dh + 8, 10);
+    ctx.fill();
+
+    if (img) {
+      ctx.save();
+      roundRect(ctx, dx, dy, dw, dh, 7);
+      ctx.clip();
+      ctx.drawImage(img, dx, dy, dw, dh);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#E5D4B7';
+      roundRect(ctx, dx, dy, dw, dh, 7);
+      ctx.fill();
+      ctx.fillStyle = COLORS.textMuted;
+      ctx.font = '700 13px ' + FONT_FAMILY;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('正在冲印高清原画…', w / 2, dy + dh / 2);
+    }
+
+    ctx.strokeStyle = 'rgba(138, 103, 65, 0.38)';
+    ctx.lineWidth = 1.2;
+    roundRect(ctx, dx, dy, dw, dh, 7);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(dx + dw - 32, dy + dh - 22);
+    ctx.rotate(-0.13);
+    ctx.fillStyle = 'rgba(255, 250, 240, 0.90)';
+    roundRect(ctx, -26, -12, 52, 24, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#C83E2B';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.fillStyle = '#C83E2B';
+    ctx.font = '800 12px ' + FONT_FAMILY;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('已典藏', 0, 0.5);
+    ctx.restore();
+
+    var storyTop = cardY + cardH - storyZoneH + 12;
+    ctx.fillStyle = COLORS.textDark;
+    ctx.font = '800 17px ' + FONT_FAMILY;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('《' + detailLevel.name + '》', w / 2, storyTop);
+
+    ctx.fillStyle = '#9A6E44';
+    ctx.font = '600 11px ' + FONT_FAMILY;
+    var recLine = (bestRec && typeof bestRec.bestTimeSec === 'number')
+      ? ('个人最佳纪录：' + TimerSystem.formatTime(bestRec.bestTimeSec) + ' · ' + (bestRec.bestMoves || 0) + ' 步通关')
+      : ('80 / 90 怀旧水彩典藏原画 · ' + detailLevel.rows + '×' + detailLevel.cols + ' 规格');
+    ctx.fillText(recLine, w / 2, storyTop + 21);
+
+    ctx.fillStyle = '#5C4228';
+    ctx.font = '500 12.2px ' + FONT_FAMILY;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    wrapText(ctx, detailLevel.story || '', cardX + 18, storyTop + 44, cardW - 36, 17.5, 3);
+    ctx.restore();
+
+    if (collectedIds.length > 1) {
+      var navCy = dy + Math.floor(dh / 2);
+      var prevCx = Math.max(22, cardX + 12);
+      var nextCx = Math.min(w - 22, cardX + cardW - 12);
+      var navBtns = [
+        { id: 'gallery_detail_prev', cx: prevCx, label: '‹' },
+        { id: 'gallery_detail_next', cx: nextCx, label: '›' }
+      ];
+      for (var nb = 0; nb < navBtns.length; nb++) {
+        var b = navBtns[nb];
+        ctx.save();
+        ctx.shadowColor = 'rgba(20, 10, 4, 0.35)';
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.arc(b.cx, navCy, 16, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(58, 38, 22, 0.78)';
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+        ctx.strokeStyle = '#F2D29B';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = '#FFFDF5';
+        ctx.font = '800 18px ' + FONT_FAMILY;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(b.label, b.cx, navCy - 0.5);
+        ctx.restore();
+        this.registerHit(b.id, b.cx - 22, navCy - 22, 44, 44);
+      }
+    }
+
+    var halfW = Math.floor((cardW - 12) / 2);
     this.drawButton(ctx, {
       id: 'close_gallery_detail',
-      x: 24, y: btnY, w: halfW, h: 48,
+      x: cardX, y: btnY, w: halfW, h: btnH,
       variant: 'secondary',
-      label: '返回图鉴',
+      label: '‹ 返回图鉴',
       fontSize: 14
     });
 
     this.drawButton(ctx, {
       id: 'save_wallpaper',
       data: { levelId: detailLevel.id },
-      x: 24 + halfW + 12, y: btnY, w: halfW, h: 48,
+      x: cardX + halfW + 12, y: btnY, w: halfW, h: btnH,
       variant: 'primary',
       label: '保存到手机相册',
       fontSize: 14
@@ -3256,15 +3899,17 @@
       ctx.fill();
     }
 
-    // 下回预告 & 连胜热手提示
+    // 下回预告 & 连胜热手提示（左右分栏限宽防粘连）
     var hasNext = !!res.nextLevelId;
     ctx.textAlign = 'left';
     ctx.font = '600 11.5px ' + FONT_FAMILY;
     if (hasNext) {
       var nextTitle = res.nextLevelName || ('第 ' + res.nextLevelId + ' 关');
-      var previewTxt = '下回预告：《' + nextTitle + '》' + (res.nextLevelGrid ? (' · ' + res.nextLevelGrid) : '');
+      var previewTxt = '下回预告：《' + nextTitle + '》' + (res.nextLevelGrid ? (' · ' + res.nextLevelGrid + ' ') : '');
+      var hasRightTag = (res.nextStreakBonus > 0 || res.winStreak === 1);
+      var leftMaxW = hasRightTag ? (barW - 118) : barW;
       ctx.fillStyle = COLORS.textDark;
-      ctx.fillText(previewTxt, barX, chBoxY + 51);
+      ctx.fillText(fitSingleLine(ctx, previewTxt, leftMaxW), barX, chBoxY + 51);
       if (res.nextStreakBonus > 0) {
         ctx.textAlign = 'right';
         ctx.fillStyle = '#C83E2B';
@@ -3274,7 +3919,7 @@
         ctx.textAlign = 'right';
         ctx.fillStyle = '#9A632A';
         ctx.font = '600 10.5px ' + FONT_FAMILY;
-        ctx.fillText('再赢1关激活开局福利', card.x + padX + chBoxW - 12, chBoxY + 51);
+        ctx.fillText('再赢 1 关激活开局福利', card.x + padX + chBoxW - 12, chBoxY + 51);
       }
     } else {
       ctx.fillStyle = '#B86A22';
